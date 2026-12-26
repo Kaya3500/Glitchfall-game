@@ -1,0 +1,35 @@
+extends SceneTree
+
+func _initialize():
+	call_deferred("check_models")
+
+func check_models():
+	var enemies = preload("res://scripts/enemies.gd").new()
+	enemies.set_process(false)
+	root.add_child(enemies)
+	assert(enemies.enemy_textures.size() == 10)
+	for direction in ["down", "right", "up", "left"]:
+		assert(enemies.boar_frames["idle_" + direction].size() == 2)
+		assert(enemies.boar_frames["run_" + direction].size() == 4)
+		assert(enemies.boar_frames["attack_" + direction].size() == 3)
+		assert(enemies.rabbit_frames["idle_" + direction].size() == 2)
+		assert(enemies.rabbit_frames["run_" + direction].size() == 4)
+		assert(enemies.rabbit_frames["attack_" + direction].size() == 3)
+		assert(enemies.minotaur_frames["idle_" + direction].size() == 2)
+		assert(enemies.minotaur_frames["run_" + direction].size() == 4)
+		assert(enemies.minotaur_frames["attack_" + direction].size() == 3)
+		assert(enemies.mantis_frames["idle_" + direction].size() == 2)
+		assert(enemies.mantis_frames["run_" + direction].size() == 4)
+		assert(enemies.mantis_frames["attack_" + direction].size() == 3)
+		assert(enemies.orc_frames["idle_" + direction].size() == 2)
+		assert(enemies.orc_frames["run_" + direction].size() == 4)
+		assert(enemies.orc_frames["attack_" + direction].size() == 3)
+		assert(enemies.wraith_frames["idle_" + direction].size() == 2)
+		assert(enemies.wraith_frames["run_" + direction].size() == 4)
+		assert(enemies.wraith_frames["attack_" + direction].size() == 3)
+		assert(enemies.conductor_frames["idle_" + direction].size() == 2)
+		assert(enemies.conductor_frames["run_" + direction].size() == 4)
+		assert(enemies.conductor_frames["attack_" + direction].size() == 3)
+	print("All ten enemy textures loaded")
+	enemies.queue_free()
+	quit()

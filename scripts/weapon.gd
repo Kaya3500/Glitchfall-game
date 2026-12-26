@@ -1,5 +1,6 @@
 extends Node2D
 
+var rhythm
 var player: Node2D
 var enemies: Node2D
 var data = preload("res://data/slash.tres").duplicate()
@@ -22,7 +23,7 @@ func _process(delta):
 		if target != null:
 			dir = player.position.direction_to(target.pos)
 			enemies.slash(dir, data.reach, data.damage, on_sword_hits)
-			timer = data.cooldown
+			timer = rhythm.wait_to_grid(maxf(0.17, data.cooldown / 1.5 * rhythm.BEAT)) if rhythm != null else data.cooldown
 			show_time = 0.12
 	queue_redraw()
 

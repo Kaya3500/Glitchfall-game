@@ -11,17 +11,11 @@ var choices: Array = []
 var box := VBoxContainer.new()
 
 const UPGRADES := {
-	"Lightning": "Lightning edge: chain hits to nearby enemies",
-	"Fire": "Flame edge: burn enemies over time",
-	"Bleed": "Bleeding edge: cause lasting damage",
-	"Frost": "Frost edge: slow enemies on hit",
 	"Blade": "Sharper blade: +4 damage",
 	"Capacitor": "Capacitor: +8% attack speed",
 	"Boots": "Boots: +7% move speed",
 	"Collector": "Collector: +25% pickup range, +10% XP",
 	"Reach": "Long reach: +12% slash range",
-	"Rift": "Rift Step: +35 range",
-	"Nova": "Crescent Nova: +18 radius",
 	"Rhythm": "Sword rhythm: +0.08s combo window",
 }
 
@@ -32,6 +26,8 @@ func _ready():
 	add_child(box)
 
 func _process(_delta):
+	if get_tree().paused:
+		return
 	if enemies.chest_taken:
 		enemies.chest_taken = false
 		open_chest()
@@ -39,6 +35,7 @@ func _process(_delta):
 		enemies.xp -= need
 		need = int(need * 1.3) + 2
 		level += 1
+		sword.art_tree.points += 1
 		sword.attack_speed = minf(1.8, sword.attack_speed + 0.05)
 		offer()
 
@@ -62,7 +59,6 @@ func offer():
 func apply(id):
 	owned[id] = owned.get(id, 0) + 1
 	match id:
-		"Lightning", "Fire", "Bleed", "Frost": sword.enchants[id] += 1
 		"Blade": weapon.data.damage += 4.0
 		"Capacitor": weapon.data.cooldown /= 1.08
 		"Boots": player.speed += 15.4

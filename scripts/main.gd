@@ -31,6 +31,7 @@ var ability_fill := ColorRect.new()
 var gauge_glow := 0.0
 var last_gauge := 0.0
 var flow_label := Label.new()
+var tempo_label := Label.new()
 var rush_label := Label.new()
 @export var duelist_trial := false
 
@@ -46,6 +47,7 @@ func _ready():
 	sword.weapon = weapon
 	sword.z_index = 6
 	add_child(sword)
+	enemies.rhythm = sword.rhythm
 	var back_layer = CanvasLayer.new()
 	back_layer.layer = -10
 	add_child(back_layer)
@@ -69,6 +71,7 @@ func _ready():
 	danger_layer.add_child(glitch_rect)
 	enemies.player = player
 	weapon.player = player
+	weapon.rhythm = sword.rhythm
 	weapon.enemies = enemies
 	enemies.fx = fx
 	fx.camera = camera
@@ -147,6 +150,17 @@ func _ready():
 	flow_label.add_theme_color_override("font_outline_color", Color("191426"))
 	flow_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(flow_label)
+	tempo_label.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	tempo_label.offset_left = -230
+	tempo_label.offset_right = -8
+	tempo_label.offset_top = -70
+	tempo_label.offset_bottom = -50
+	tempo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	tempo_label.add_theme_font_size_override("font_size", 12)
+	tempo_label.add_theme_constant_override("outline_size", 4)
+	tempo_label.add_theme_color_override("font_outline_color", Color("191426"))
+	tempo_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(tempo_label)
 	rush_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	rush_label.offset_left = -100
 	rush_label.offset_right = 100
@@ -167,6 +181,10 @@ func _ready():
 	levelup.sword = sword
 	levelup.layer = 3
 	add_child(levelup)
+	var art_menu = preload("res://scripts/art_menu.gd").new()
+	art_menu.tree = sword.art_tree
+	add_child(art_menu)
+	art_menu.set_open(true)
 
 func _process(delta):
 	if duelist_trial:
@@ -208,7 +226,19 @@ func _process(delta):
 	for id in levelup.owned:
 		owned.append("%s %d" % [id, levelup.owned[id]])
 	label.text = "Floor %d   %d:%02d   Lv %d   XP %d%%   Kills %d   %s\n%s" % [enemies.floor_num, int(enemies.time) / 60, int(enemies.time) % 60, levelup.level, int(ratio * 100.0), enemies.kills, "RUSH!" if enemies.rush() else "", "  ".join(owned)]
-	ability_label.text = "SWORD  %s    Gauge %d/100    |    Tab mode\nLMB slash   RMB parry   Space dash   Shift leap   Q/E arts   Elemental hits via upgrades" % ["AUTO" if sword.auto_mode else "MANUAL", int(sword.gauge)]
+	ability_label.text = "%s / %s   Gauge %d   |   K Skill tree   C Resonance\nQ/E Arts   Z/X Ultimates   Tab %s   LMB Slash   RMB Parry   Space Dash   Shift Leap" % [sword.art_tree.equipped[0], sword.art_tree.equipped[1], int(sword.gauge), "Auto" if sword.auto_mode else "Manual"]
+	var beat_index := int(sword.rhythm.song_time() / sword.rhythm.BEAT) % 4
+	var pips := ""
+	for i in 4:
+		pips += "* " if i == beat_index else ". "
+	tempo_label.text = "%s 174 BPM  /  %d%s" % [pips, sword.rhythm.streak, "  SURGE" if sword.surge_t > 0 else " SYNC"]
+	tempo_label.modulate = Color("ffe16a") if sword.rhythm.on_beat() else Color("a7b9d6")
+	if sword.art_combat.notice_t > 0:
+		rush_label.text = sword.art_combat.notice
+		rush_label.visible = true
+	elif not duelist_trial:
+		rush_label.text = "RUSH ACTIVE"
+
 	if duelist_trial:
 		if enemies.trial_completed:
 			percent.text = "DUELIST DEFEATED   |   R replay   Esc return"
@@ -239,6 +269,9 @@ func _unhandled_key_input(event):
 		return
 	if duelist_trial and event.physical_keycode == KEY_R:
 		get_tree().reload_current_scene()
+	elif not duelist_trial and event.physical_keycode == KEY_PAGEDOWN and not get_tree().paused:
+		enemies.next_floor()
+		get_viewport().set_input_as_handled()
 	elif duelist_trial and event.physical_keycode == KEY_ESCAPE:
 		get_tree().change_scene_to_file("res://scenes/main.tscn")
 	elif not duelist_trial and event.physical_keycode == KEY_F and levelup.choices.is_empty():

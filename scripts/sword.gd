@@ -2,6 +2,13 @@ extends Node2D
 # Player abilities shared with the main scene.
 const BLADE_POINTS = preload("res://data/nocturne_blade_points.json")
 
+var art_tree = preload("res://scripts/art_tree.gd").new()
+var art_combat = preload("res://scripts/art_combat.gd").new()
+var rhythm = preload("res://scripts/rhythm.gd").new()
+var swing_on_beat := false
+var parry_on_beat := false
+var surge_t := 0.0
+
 var player
 var enemies
 var fx
@@ -48,13 +55,13 @@ var parry_sound: AudioStreamWAV
 var rift_distance := 260.0
 var nova_radius := 160.0
 var combo_window := 0.5
-var enchants := {"Lightning": 0, "Fire": 0, "Bleed": 0, "Frost": 0}
+var hit_slot := 0
 var attack_speed := 1.0 # grows with each level
 
-func visual_event(kind, at, direction, radius, duration):
+func visual_event(kind, at, direction, radius, duration, tint := Color.WHITE):
 	visual_events.append({"kind": kind, "pos": at, "dir": direction,
 		"radius": radius, "age": 0.0, "duration": duration,
-		"seed": randf() * TAU})
+		"seed": randf() * TAU, "tint": tint})
 	if visual_events.size() > 32:
 		visual_events.pop_front()
 
@@ -70,6 +77,9 @@ func _input(event):
 			leap_buffer = 0.12
 
 func _ready():
+	add_child(rhythm)
+	art_combat.tree = art_tree
+	art_combat.combat = self
 	enemies.enemy_hit.connect(on_hit)
 	enemies.parried.connect(on_parry)
 	weapon.enabled = auto_mode
@@ -81,7 +91,18 @@ func on_hit():
 	flow = mini(flow + 1, 99)
 	flow_t = 1.15
 
+func beat_reward():
+	rhythm.reward()
+	gauge = minf(100.0, gauge + 4.0)
+	if rhythm.streak % 4 == 0:
+		surge_t = 1.2
+		visual_event("element", player.position, Vector2.RIGHT, 65.0, 0.3, Color("ffe16a"))
+
 func on_parry():
+	if parry_on_beat:
+		beat_reward()
+	else:
+		rhythm.miss()
 	flow = mini(flow + 2, 99)
 	flow_t = 1.4
 	gauge = minf(100.0, gauge + 30.0)
@@ -116,6 +137,9 @@ func pressed(key, down) -> bool:
 	return now
 
 func _process(delta):
+	rhythm.advance(delta)
+	surge_t = maxf(0.0, surge_t - delta)
+	art_combat.tick(delta)
 	queue_redraw()
 	flow_t -= delta
 	if flow_t <= 0 or player.hp < last_hp:
@@ -150,6 +174,7 @@ func _process(delta):
 		swing_t = -1.0
 	if parry_buffer > 0 and parry_cd <= 0:
 		parry_buffer = 0
+		parry_on_beat = rhythm.on_beat()
 		player.parry = 0.22
 		parry_cd = 0.6
 		swing_t = -1.0
@@ -162,7 +187,7 @@ func _process(delta):
 		dash_dir = movement if movement != Vector2.ZERO else aim
 		player.face_vector(dash_dir)
 		dash_t = 0.15
-		dash_cd = 0.8
+		dash_cd = 0.55 if surge_t > 0 else 0.7
 		player.inv = maxf(player.inv, 0.2)
 		cut.clear()
 		swing_t = -1.0
@@ -193,29 +218,23 @@ func _process(delta):
 		queue_redraw()
 		return
 	update_swing(delta)
-	if pressed("thrust", Input.is_physical_key_pressed(KEY_Q)) and gauge >= 35:
-		gauge -= 35
-		trail_from = player.position
-		player.position += aim * rift_distance
-		trail_to = player.position
-		trail_t = 0.2
-		visual_event("rift", trail_from, aim, rift_distance, 0.4)
-		player.inv = maxf(player.inv, 0.25)
-		for e in enemies.list:
-			var near = Geometry2D.get_closest_point_to_segment(e.pos, trail_from, trail_to)
-			if near.distance_to(e.pos) < 40.0 + e.r:
-				enemies.hit(e, weapon.data.damage * 2.0)
-		enemies.cleanup()
-		fx.shake = 8.0
-	elif pressed("sweep", Input.is_physical_key_pressed(KEY_E)) and gauge >= 50:
-		gauge -= 50
-		area_hit(player.position, nova_radius, weapon.data.damage * 1.5)
-		arc_dir = aim
-		arc_reach = nova_radius
-		arc_t = 0.25
-		visual_event("ring", player.position, aim, nova_radius + 10.0, 0.5)
-		player.inv = maxf(player.inv, 0.25)
-		fx.shake = 8.0
+	var cast_used := false
+	if pressed("art_left", Input.is_physical_key_pressed(KEY_Q)):
+		cast_used = art_combat.cast(0, false, aim)
+	elif pressed("art_right", Input.is_physical_key_pressed(KEY_E)):
+		cast_used = art_combat.cast(1, false, aim)
+	elif pressed("ult_left", Input.is_physical_key_pressed(KEY_Z)):
+		cast_used = art_combat.cast(0, true, aim)
+	elif pressed("ult_right", Input.is_physical_key_pressed(KEY_X)):
+		cast_used = art_combat.cast(1, true, aim)
+	elif pressed("resonance", Input.is_physical_key_pressed(KEY_C)):
+		cast_used = art_combat.resonance(aim)
+	if cast_used:
+		if rhythm.on_beat():
+			beat_reward()
+		else:
+			rhythm.miss()
+		swing_t = -1.0
 	elif not auto_mode and swing_t < 0 and slash_cd <= 0 and player.parry <= 0 and (attack_buffer > 0 or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)):
 		attack_buffer = 0.0
 		combo = (combo + 1) % 3 if combo_t > 0 else 0
@@ -231,8 +250,9 @@ func _process(delta):
 			lunge_left = 0.0
 		player.face_vector(swing_dir)
 		swing_reach = weapon.data.reach * (1.25 if swing_finisher else 1.0)
-		var speed_scale = clampf(1.5 / weapon.data.cooldown, 0.6, 2.5) * attack_speed
-		swing_duration = (0.60 if swing_finisher else 0.42) / speed_scale
+		var speed_scale = clampf(1.5 / weapon.data.cooldown, 0.6, 2.5) * attack_speed * (1.18 if surge_t > 0 else 1.0)
+		swing_duration = (0.36 if swing_finisher else 0.25) / speed_scale
+		swing_on_beat = rhythm.on_beat_after(swing_duration * 0.45)
 		# The chain window starts near the end of the swing.
 		combo_t = swing_duration + combo_window - 0.2
 		swing_t = 0.0
@@ -244,43 +264,41 @@ func _process(delta):
 		player.attack_progress = clampf(swing_t / swing_duration, 0.0, 1.0)
 	queue_redraw()
 
-func on_sword_hits(targets: Array):
+func on_sword_hits(targets: Array, slot: int = -1, timed: bool = false):
 	if targets.is_empty():
 		return
+	if slot < 0 and auto_mode and rhythm.on_beat():
+		timed = true
+		beat_reward()
+	var active_slot := hit_slot if slot < 0 else slot
+	var art: String = art_tree.equipped[active_slot]
+	hit_slot = 1 - active_slot
 	for e in targets:
-		if enchants.Fire > 0:
-			e.burn_t = 2.0
-			e.burn_dps = weapon.data.damage * (0.18 + 0.12 * enchants.Fire)
-		if enchants.Bleed > 0:
-			e.bleed_t = 3.0
-			e.bleed_dps = weapon.data.damage * (0.12 + 0.10 * enchants.Bleed)
-		if enchants.Frost > 0:
-			e.frost_t = 2.0
-			e.frost_slow = maxf(0.35, 0.80 - 0.09 * enchants.Frost)
-	if enchants.Lightning > 0:
-		cast_lightning(targets[0], enchants.Lightning)
-
-func cast_lightning(source, level: int):
-	var remaining = enemies.list.duplicate()
-	remaining.erase(source)
-	var origin: Vector2 = source.pos
-	for jump in mini(1 + level, 5):
-		var target = null
-		var best := 125.0 + 10.0 * level
-		for e in remaining:
-			if e.hp <= 0.0:
-				continue
-			var distance: float = e.pos.distance_to(origin)
-			if distance < best:
-				best = distance
-				target = e
-		if target == null:
-			break
-		var end: Vector2 = target.pos
-		visual_event("lightning", origin, origin.direction_to(end), origin.distance_to(end), 0.32)
-		enemies.hit(target, weapon.data.damage * (0.30 + 0.15 * level))
-		remaining.erase(target)
-		origin = end
+		if timed and not e.boss and not e.get("duelist", false):
+			e.stagger_t = 0.12
+		match art:
+			"Fire":
+				e.burn_t = maxf(float(e.get("burn_t", 0)), 1.5)
+				e.burn_dps = weapon.data.damage * 0.22
+			"Frost":
+				e.frost_t = 1.8
+				e.frost_slow = 0.68
+			"Void":
+				if not e.boss and not e.get("duelist", false):
+					e.pos = e.pos.move_toward(player.position, 12.0)
+			"Lightning":
+				pass
+	if art == "Lightning":
+		var source = targets[0]
+		var nearest = null
+		var distance := 100.0
+		for e in enemies.list:
+			if not targets.has(e) and e.hp > 0 and e.pos.distance_to(source.pos) < distance:
+				nearest = e
+				distance = e.pos.distance_to(source.pos)
+		if nearest != null:
+			visual_event("lightning", source.pos, source.pos.direction_to(nearest.pos), distance, 0.25)
+			enemies.hit(nearest, weapon.data.damage * 0.35)
 
 func update_swing(delta):
 	if swing_t < 0:
@@ -297,8 +315,12 @@ func update_swing(delta):
 	lunge_left -= step
 	if not swing_hit and swing_t >= swing_duration * 0.45:
 		swing_hit = true
-		var hits = enemies.slash(swing_dir, swing_reach, weapon.data.damage * (2.0 if swing_finisher else 1.0), on_sword_hits)
+		var hits = enemies.slash(swing_dir, swing_reach, weapon.data.damage * (2.0 if swing_finisher else 1.0), on_sword_hits.bind(combo % 2, swing_on_beat))
 		if hits > 0:
+			if swing_on_beat:
+				beat_reward()
+			else:
+				rhythm.miss()
 			swing_pause = 0.045 if swing_finisher else 0.025
 			fx.shake = 4.0 if swing_finisher else 2.0
 	if swing_t >= swing_duration:
@@ -348,6 +370,13 @@ func area_hit(at, radius, damage):
 
 func _draw():
 	var p = player.position
+	var beat_glow: float = pow(1.0 - rhythm.grid_phase(), 3.0)
+	draw_arc(p + Vector2(0, 10), 14.0 + beat_glow * 3.0, 0, TAU, 32,
+		Color(1.0, 0.88, 0.4, 0.12 + beat_glow * 0.28), 1.0, true)
+	for field in art_combat.fields:
+		var tint := Color(art_tree.ARTS[field.art].color)
+		draw_circle(field.pos, field.radius, Color(tint, 0.07))
+		draw_arc(field.pos, field.radius, 0, TAU, 48, Color(tint, 0.55), 2.0, true)
 	if swing_t >= 0 and swing_duration > 0:
 		var progress = clampf(swing_t / swing_duration, 0.0, 1.0)
 		var offset: Vector2 = player.attack_visual_offset(progress, combo, swing_dir)
@@ -387,7 +416,7 @@ func draw_blade_trail(origin: Vector2, progress: float):
 		return
 	# A tapered wash between the blade's past positions gives the cut a
 	# painted edge. It stays attached to the swing and vanishes on recovery.
-	var steel := Color("c7c4b5")
+	var steel := Color("c7c4b5").lerp(Color(art_tree.ARTS[art_tree.equipped[combo % 2]].color), 0.45)
 	var history := 0.095 if combo != 2 else 0.11
 	var previous = blade_at(maxf(0.0, progress - history))
 	var old_edge: Vector2 = origin + previous[1]
@@ -418,6 +447,13 @@ func draw_visual_event(event):
 	var direction: Vector2 = event.dir
 	var radius: float = event.radius
 	match event.kind:
+		"element":
+			var tint: Color = event.tint
+			var r := radius * (1.0 - pow(1.0 - t, 3.0))
+			draw_arc(origin, r, 0, TAU, 64, Color(tint, fade * 0.8), 4.0 * fade + 1.0, true)
+			for i in 8:
+				var ray := Vector2.from_angle(event.seed + TAU * i / 8.0)
+				draw_line(origin + ray * r * 0.7, origin + ray * r, Color(tint, fade), 2.0, true)
 		"lightning":
 			var side = direction.orthogonal()
 			var last := origin
