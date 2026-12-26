@@ -3,6 +3,7 @@ extends Node2D
 const USE_DUELIST_SPRITE = true
 const DUELIST_IDLE: Texture2D = preload("res://assets/sprites/nocturne_idle.png")
 const DUELIST_RUN: Texture2D = preload("res://assets/sprites/nocturne_run.png")
+const DUELIST_ATTACK: Texture2D = preload("res://assets/sprites/nocturne_attack.png")
 
 
 var speed := 220.0
@@ -77,9 +78,11 @@ func _draw():
 		draw_set_transform(Vector2(0, -lift))
 		var frame = facing_direction * 4 + _anim_frame
 		if attack_pose >= 0:
-			sheet = DUELIST_IDLE
-			frame = attack_direction * 4 + clampi(int(attack_progress * 4.0), 0, 3)
-		draw_texture_rect_region(sheet, Rect2(-32, -32, 64, 64), Rect2(frame * 128, 0, 128, 128))
+			# 192px cells: 12 columns (3 hits x 4 frames), 4 rows (directions)
+			var column = attack_pose * 4 + clampi(int(attack_progress * 4.0), 0, 3)
+			draw_texture_rect_region(DUELIST_ATTACK, Rect2(-48, -48, 96, 96), Rect2(column * 192, attack_direction * 192, 192, 192))
+		else:
+			draw_texture_rect_region(sheet, Rect2(-32, -32, 64, 64), Rect2(frame * 128, 0, 128, 128))
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	else:
 		draw_rect(Rect2(-8, -12, 16, 22), Color("eef0ff"))

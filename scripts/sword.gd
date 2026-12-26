@@ -287,7 +287,8 @@ func _draw():
 		draw_texture_rect_region(player.DUELIST_RUN, Rect2(-32, -32, 64, 64),
 			Rect2(ghost.frame * 128, 0, 128, 128), Color(0.3, 0.95, 1.0, opacity * 0.45))
 		draw_set_transform(Vector2.ZERO)
-	if not auto_mode:
+	# The attack sprites hold their own sword, so hide this one while swinging.
+	if not auto_mode and swing_t < 0:
 		var aim = p.direction_to(get_global_mouse_position())
 		if aim == Vector2.ZERO:
 			aim = Vector2.RIGHT
