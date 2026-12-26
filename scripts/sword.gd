@@ -1,5 +1,6 @@
 extends Node2D
 # Player abilities shared with the main scene.
+const BLADE_POINTS = preload("res://data/nocturne_blade_points.json")
 
 var player
 var enemies
@@ -38,11 +39,17 @@ var swing_finisher := false
 var swing_reach := 75.0
 var parry_buffer := 0.0
 var swing_pause := 0.0
+var lunge_left := 0.0
+var flow := 0
+var flow_t := 0.0
+var last_hp := 100.0
 var visual_events: Array = []
 var parry_sound: AudioStreamWAV
 var rift_distance := 260.0
 var nova_radius := 160.0
 var combo_window := 0.5
+var enchants := {"Lightning": 0, "Fire": 0, "Bleed": 0, "Frost": 0}
+var attack_speed := 1.0 # grows with each level
 
 func visual_event(kind, at, direction, radius, duration):
 	visual_events.append({"kind": kind, "pos": at, "dir": direction,
@@ -53,12 +60,12 @@ func visual_event(kind, at, direction, radius, duration):
 
 func _input(event):
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
-		attack_buffer = 0.18
+		attack_buffer = 0.28
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
 		parry_buffer = 0.12
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.physical_keycode == KEY_SPACE:
-			dash_buffer = 0.12
+			dash_buffer = 0.18
 		elif event.physical_keycode == KEY_SHIFT:
 			leap_buffer = 0.12
 
@@ -66,12 +73,17 @@ func _ready():
 	enemies.enemy_hit.connect(on_hit)
 	enemies.parried.connect(on_parry)
 	weapon.enabled = auto_mode
+	weapon.on_sword_hits = on_sword_hits
 	parry_sound = make_parry_sound()
 
 func on_hit():
 	gauge = minf(100.0, gauge + 6.0)
+	flow = mini(flow + 1, 99)
+	flow_t = 1.15
 
 func on_parry():
+	flow = mini(flow + 2, 99)
+	flow_t = 1.4
 	gauge = minf(100.0, gauge + 30.0)
 	visual_event("parry", player.position, Vector2.RIGHT, 58.0, 0.35)
 	fx.shake = 5.0
@@ -105,6 +117,10 @@ func pressed(key, down) -> bool:
 
 func _process(delta):
 	queue_redraw()
+	flow_t -= delta
+	if flow_t <= 0 or player.hp < last_hp:
+		flow = 0
+	last_hp = player.hp
 	player.attack_pose = -1
 	for event in visual_events:
 		event.age += delta
@@ -150,6 +166,7 @@ func _process(delta):
 		player.inv = maxf(player.inv, 0.2)
 		cut.clear()
 		swing_t = -1.0
+		lunge_left = 0.0
 		visual_event("dash", player.position, dash_dir, 90.0, 0.28)
 	if leap_t > 0:
 		leap_t -= delta
@@ -202,19 +219,68 @@ func _process(delta):
 	elif not auto_mode and swing_t < 0 and slash_cd <= 0 and player.parry <= 0 and (attack_buffer > 0 or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)):
 		attack_buffer = 0.0
 		combo = (combo + 1) % 3 if combo_t > 0 else 0
-		combo_t = combo_window
 		swing_finisher = combo == 2
 		swing_dir = aim
+		# Gently correct near-misses toward a nearby target inside the aimed cone.
+		var assist = find_lunge_target(aim)
+		if assist != null:
+			swing_dir = player.position.direction_to(assist.pos)
+			lunge_left = minf(22.0 if swing_finisher else 16.0,
+				maxf(0.0, player.position.distance_to(assist.pos) - weapon.data.reach * 0.55))
+		else:
+			lunge_left = 0.0
+		player.face_vector(swing_dir)
 		swing_reach = weapon.data.reach * (1.25 if swing_finisher else 1.0)
-		var speed_scale = clampf(1.5 / weapon.data.cooldown, 0.6, 2.5)
-		swing_duration = (0.28 if swing_finisher else 0.20) / speed_scale
+		var speed_scale = clampf(1.5 / weapon.data.cooldown, 0.6, 2.5) * attack_speed
+		swing_duration = (0.60 if swing_finisher else 0.42) / speed_scale
+		# The chain window starts near the end of the swing.
+		combo_t = swing_duration + combo_window - 0.2
 		swing_t = 0.0
 		swing_hit = false
 	if swing_t >= 0 and swing_duration > 0:
 		player.attack_pose = combo
 		player.attack_direction = player.direction_for_vector(swing_dir)
+		player.attack_motion_dir = swing_dir
 		player.attack_progress = clampf(swing_t / swing_duration, 0.0, 1.0)
 	queue_redraw()
+
+func on_sword_hits(targets: Array):
+	if targets.is_empty():
+		return
+	for e in targets:
+		if enchants.Fire > 0:
+			e.burn_t = 2.0
+			e.burn_dps = weapon.data.damage * (0.18 + 0.12 * enchants.Fire)
+		if enchants.Bleed > 0:
+			e.bleed_t = 3.0
+			e.bleed_dps = weapon.data.damage * (0.12 + 0.10 * enchants.Bleed)
+		if enchants.Frost > 0:
+			e.frost_t = 2.0
+			e.frost_slow = maxf(0.35, 0.80 - 0.09 * enchants.Frost)
+	if enchants.Lightning > 0:
+		cast_lightning(targets[0], enchants.Lightning)
+
+func cast_lightning(source, level: int):
+	var remaining = enemies.list.duplicate()
+	remaining.erase(source)
+	var origin: Vector2 = source.pos
+	for jump in mini(1 + level, 5):
+		var target = null
+		var best := 125.0 + 10.0 * level
+		for e in remaining:
+			if e.hp <= 0.0:
+				continue
+			var distance: float = e.pos.distance_to(origin)
+			if distance < best:
+				best = distance
+				target = e
+		if target == null:
+			break
+		var end: Vector2 = target.pos
+		visual_event("lightning", origin, origin.direction_to(end), origin.distance_to(end), 0.32)
+		enemies.hit(target, weapon.data.damage * (0.30 + 0.15 * level))
+		remaining.erase(target)
+		origin = end
 
 func update_swing(delta):
 	if swing_t < 0:
@@ -222,18 +288,39 @@ func update_swing(delta):
 	if swing_pause > 0:
 		swing_pause -= delta
 		return
+	var previous := swing_t
 	swing_t += delta
-	if not swing_hit and swing_t >= swing_duration * 0.32:
+	# Travel during the opening of the cut, so each hit carries into the next.
+	var advance := clampf((minf(swing_t, swing_duration * 0.40) - minf(previous, swing_duration * 0.40)) / maxf(swing_duration * 0.40, 0.001), 0.0, 1.0)
+	var step := minf(lunge_left, 40.0 * advance)
+	player.position += swing_dir * step
+	lunge_left -= step
+	if not swing_hit and swing_t >= swing_duration * 0.45:
 		swing_hit = true
-		var hits = enemies.slash(swing_dir, swing_reach, weapon.data.damage * (2.0 if swing_finisher else 1.0))
+		var hits = enemies.slash(swing_dir, swing_reach, weapon.data.damage * (2.0 if swing_finisher else 1.0), on_sword_hits)
 		if hits > 0:
 			swing_pause = 0.045 if swing_finisher else 0.025
 			fx.shake = 4.0 if swing_finisher else 2.0
-			visual_event("impact", player.position + swing_dir * swing_reach * 0.65,
-				swing_dir, 42.0 if swing_finisher else 25.0, 0.26)
 	if swing_t >= swing_duration:
 		swing_t = -1.0
 		slash_cd = 0.03
+
+func find_lunge_target(aim: Vector2):
+	var best = null
+	var best_score := INF
+	for e in enemies.list:
+		var offset: Vector2 = e.pos - player.position
+		var distance := offset.length()
+		if distance <= 0.01 or distance > weapon.data.reach + 20.0:
+			continue
+		var angle := absf(aim.angle_to(offset))
+		if angle > 0.40:
+			continue
+		var score := distance + angle * 35.0
+		if score < best_score:
+			best_score = score
+			best = e
+	return best
 
 func start_leap():
 	var mouse = get_global_mouse_position()
@@ -251,6 +338,7 @@ func start_leap():
 	player.inv = maxf(player.inv, 0.4)
 	dash_t = 0.0
 	swing_t = -1.0
+	lunge_left = 0.0
 
 func area_hit(at, radius, damage):
 	for e in enemies.list:
@@ -262,47 +350,16 @@ func _draw():
 	var p = player.position
 	if swing_t >= 0 and swing_duration > 0:
 		var progress = clampf(swing_t / swing_duration, 0.0, 1.0)
-		var direction = -1.0 if combo == 1 else 1.0
-		var angle = swing_dir.angle() + lerpf(-1.25, 1.25, smoothstep(0.0, 1.0, progress)) * direction
-		var alpha = sin(progress * PI)
-		var width = 17.0 if swing_finisher else 10.0
-		for i in 18:
-			var a = float(i) / 18.0
-			var b = float(i + 1) / 18.0
-			var aa = angle - direction * (1.0 - a) * 1.35
-			var ab = angle - direction * (1.0 - b) * 1.35
-			var r = swing_reach * 0.9
-			var pts = PackedVector2Array([
-				p + Vector2.from_angle(aa) * (r - width * a),
-				p + Vector2.from_angle(aa) * r,
-				p + Vector2.from_angle(ab) * r,
-				p + Vector2.from_angle(ab) * (r - width * b)])
-			draw_colored_polygon(pts, Color(0.25, 0.9, 1.0, alpha * b * 0.85))
-			draw_line(pts[1], pts[2], Color(0.85, 1.0, 1.0, alpha * b), 2.0)
+		var offset: Vector2 = player.attack_visual_offset(progress, combo, swing_dir)
+		draw_blade_trail(p + offset, progress)
 	for event in visual_events:
 		draw_visual_event(event)
 	for ghost in dash_ghosts:
 		var opacity = ghost.life / 0.16
 		draw_set_transform(ghost.pos)
-		draw_texture_rect_region(player.DUELIST_RUN, Rect2(-32, -32, 64, 64),
-			Rect2(ghost.frame * 128, 0, 128, 128), Color(0.3, 0.95, 1.0, opacity * 0.45))
+		draw_texture_rect_region(player.DUELIST_RUN, Rect2(-48, -48, 96, 96),
+			Rect2(ghost.frame * 256, 0, 256, 256), Color(0.3, 0.95, 1.0, opacity * 0.45))
 		draw_set_transform(Vector2.ZERO)
-	# The attack sprites hold their own sword, so hide this one while swinging.
-	if not auto_mode and swing_t < 0:
-		var aim = p.direction_to(get_global_mouse_position())
-		if aim == Vector2.ZERO:
-			aim = Vector2.RIGHT
-		if swing_t >= 0 and swing_duration > 0:
-			var progress = clampf(swing_t / swing_duration, 0.0, 1.0)
-			var direction = -1.0 if combo == 1 else 1.0
-			aim = swing_dir.rotated(lerpf(-1.25, 1.25, smoothstep(0.0, 1.0, progress)) * direction)
-		var side = aim.orthogonal()
-		var base = p + aim * 14.0
-		var tip = p + aim * 43.0
-		var mid = p + aim * 24.0
-		draw_colored_polygon(PackedVector2Array([base, mid + side * 5.0, tip, mid - side * 5.0]), Color("3ee6e0"))
-		draw_line(base, tip, Color.WHITE, 2.0)
-		draw_line(mid - side * 8.0, mid + side * 8.0, Color("ff3b5c"), 3.0)
 	if player.parry > 0:
 		draw_arc(p, 24.0, 0, TAU, 32, Color.YELLOW, 3.0)
 	if dash_t > 0:
@@ -312,6 +369,48 @@ func _draw():
 	if trail_t > 0:
 		draw_line(trail_from, trail_to, Color("3ee6e0"), 12.0 * trail_t / 0.2)
 
+func blade_at(progress: float) -> Array:
+	var direction = player.direction_for_vector(swing_dir)
+	var frames = BLADE_POINTS.data[direction][combo]
+	var frame: float = player.attack_frame_at(progress)
+	var index = mini(int(frame), 6)
+	var weight = clampf(frame - index, 0.0, 1.0)
+	var heel = Vector2(frames[index][0][0], frames[index][0][1]).lerp(
+		Vector2(frames[index + 1][0][0], frames[index + 1][0][1]), weight)
+	var tip = Vector2(frames[index][1][0], frames[index][1][1]).lerp(
+		Vector2(frames[index + 1][1][0], frames[index + 1][1][1]), weight)
+	return [heel, tip]
+
+func draw_blade_trail(origin: Vector2, progress: float):
+	var strength = smoothstep(0.30, 0.39, progress) * (1.0 - smoothstep(0.54, 0.69, progress))
+	if strength <= 0.01:
+		return
+	# A tapered wash between the blade's past positions gives the cut a
+	# painted edge. It stays attached to the swing and vanishes on recovery.
+	var steel := Color("c7c4b5")
+	var history := 0.095 if combo != 2 else 0.11
+	var previous = blade_at(maxf(0.0, progress - history))
+	var old_edge: Vector2 = origin + previous[1]
+	var old_inside := old_edge
+	for i in range(1, 17):
+		var fraction := float(i) / 16.0
+		var pose = blade_at(maxf(0.0, progress - (1.0 - fraction) * history))
+		var taper := sin(PI * fraction)
+		var edge: Vector2 = origin + pose[1]
+		var inside: Vector2 = origin + pose[1].lerp(pose[0], 0.42 * taper)
+		var wash := Color(steel, strength * taper * 0.42)
+		draw_stroke_triangle(old_edge, edge, inside, wash)
+		draw_stroke_triangle(old_edge, inside, old_inside, wash)
+		if old_edge.distance_to(edge) > 0.1:
+			draw_line(old_edge, edge, Color("eee9d9", strength * taper * 0.8),
+				0.6 + taper * 0.7, true)
+		old_edge = edge
+		old_inside = inside
+
+func draw_stroke_triangle(a: Vector2, b: Vector2, c: Vector2, color: Color):
+	if absf((b - a).cross(c - a)) > 0.01:
+		draw_colored_polygon(PackedVector2Array([a, b, c]), color)
+
 func draw_visual_event(event):
 	var t = clampf(event.age / event.duration, 0.0, 1.0)
 	var fade = 1.0 - t
@@ -319,6 +418,16 @@ func draw_visual_event(event):
 	var direction: Vector2 = event.dir
 	var radius: float = event.radius
 	match event.kind:
+		"lightning":
+			var side = direction.orthogonal()
+			var last := origin
+			for i in range(1, 10):
+				var point = origin + direction * radius * float(i) / 9.0
+				if i < 9:
+					point += side * sin(event.seed + i * 2.7) * 12.0 * fade
+				draw_line(last, point, Color(0.3, 0.65, 1.0, fade), 6.0 * fade, true)
+				draw_line(last, point, Color(0.9, 1.0, 1.0, fade), 2.0 * fade, true)
+				last = point
 		"parry":
 			var r = radius * (1.0 - pow(1.0 - t, 3.0))
 			draw_arc(origin, r, 0, TAU, 48, Color(1, 0.85, 0.35, fade), 5.0 * fade, true)
@@ -347,3 +456,4 @@ func draw_visual_event(event):
 					ray = (-direction + direction.orthogonal() * sin(angle) * 0.7).normalized()
 				var at = origin + ray * radius * t
 				draw_line(at, at + ray * (8.0 + 12.0 * fade) * fade, Color(0.45, 0.95, 1.0, fade), 2.5 * fade + 0.5, true)
+

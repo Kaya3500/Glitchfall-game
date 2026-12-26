@@ -3,6 +3,7 @@ extends Node2D
 var player: Node2D
 var enemies: Node2D
 var data = preload("res://data/slash.tres").duplicate()
+var on_sword_hits: Callable
 var enabled := true
 var timer := 0.0
 var show_time := 0.0
@@ -20,24 +21,31 @@ func _process(delta):
 		var target = enemies.nearest(data.reach)
 		if target != null:
 			dir = player.position.direction_to(target.pos)
-			enemies.slash(dir, data.reach, data.damage)
+			enemies.slash(dir, data.reach, data.damage, on_sword_hits)
 			timer = data.cooldown
 			show_time = 0.12
 	queue_redraw()
 
-func blade(mid, axis, half, width, color):
-	var n = axis.orthogonal() * width
-	draw_colored_polygon(PackedVector2Array([mid - axis * half, mid + n, mid + axis * half, mid - n]), color)
-
 func _draw():
 	if show_time <= 0.0:
 		return
-	var fade = show_time / 0.12
-	var mid = dir * data.reach * 0.6
-	var half = data.reach * 0.48
-	for side in [[PI / 4, Color("ff3b5c")], [-PI / 4, Color("3ee6e0")]]:
-		var axis = dir.rotated(side[0])
-		for i in [2, 1]:
-			blade(mid - dir * 7.0 * i, axis, half, 4.0, Color(side[1], fade * 0.25 / i))
-		blade(mid, axis, half, 6.0 * fade + 1.0, Color(side[1], fade))
-		blade(mid, axis, half * 0.8, 2.0 * fade + 0.5, Color(1, 1, 1, fade))
+	var fade := show_time / 0.12
+	var angle := dir.angle() + (fade - 0.5) * 1.4
+	var radius: float = data.reach * 0.72
+	for i in range(16):
+		var u := float(i) / 16.0
+		var v := float(i + 1) / 16.0
+		var a := Vector2.from_angle(angle - 0.8 + u * 1.1)
+		var b := Vector2.from_angle(angle - 0.8 + v * 1.1)
+		var ta := sin(PI * u)
+		var tb := sin(PI * v)
+		var outer_a := a * radius
+		var outer_b := b * radius
+		var inner_a := a * (radius - 7.0 * ta)
+		var inner_b := b * (radius - 7.0 * tb)
+		var ink := Color("c7c4b5", fade * (ta + tb) * 0.2)
+		if absf((outer_b - outer_a).cross(inner_b - outer_a)) > 0.01:
+			draw_colored_polygon(PackedVector2Array([outer_a, outer_b, inner_b]), ink)
+		if absf((inner_b - outer_a).cross(inner_a - outer_a)) > 0.01:
+			draw_colored_polygon(PackedVector2Array([outer_a, inner_b, inner_a]), ink)
+		draw_line(outer_a, outer_b, Color("eee9d9", fade * (ta + tb) * 0.4), 1.1, true)

@@ -2,7 +2,6 @@ extends Node2D
 
 var player: Node2D
 var enemies: Node2D
-var arsenal: Node2D
 var tex := GradientTexture2D.new()
 
 func _ready():
@@ -26,8 +25,6 @@ func halo(pos, radius, color):
 
 func _draw():
 	halo(player.position, 30.0, Color(0.6, 0.6, 1.0, 0.18))
-	for i in arsenal.levels.Orbit:
-		halo(player.position + Vector2.from_angle(arsenal.angle + TAU * i / arsenal.levels.Orbit) * 55.0, 15.0, Color(0.2, 0.9, 0.9, 0.35))
 	for g in enemies.gems.slice(-80):
 		halo(g, 9.0, Color(0.3, 1.0, 0.6, 0.25))
 	if enemies.chest != null:

@@ -13,6 +13,7 @@ var xp := 0.0
 var magnet := 75.0
 var xp_gain := 1.0
 var spawn_timer := 0.0
+var rush_active := false
 var hurt_timer := 0.0
 var floor_num := 1
 var time := 0.0
@@ -21,6 +22,9 @@ var chest = null
 var portal = null
 var chest_taken := false
 const USE_SPRITE := true # false = old purple squares
+const CRAWLER_WIND := 0.20
+const CRAWLER_STRIKE := 0.10
+const CRAWLER_RECOVER := 0.30
 const SHEET := "res://assets/sprites/fodder_crawler.png"
 var sheet: Texture2D
 var mask: Texture2D
@@ -49,6 +53,31 @@ func draw_sprite(e, i):
 	var src = Rect2(frame * 32, 0, 32, 32)
 	var size = Vector2(-32 if player.position.x < e.pos.x else 32, 32)
 	var at = e.pos - Vector2(16, 16)
+	var phase = e.get("attack_phase", "idle")
+	if phase != "idle":
+		var direction: Vector2 = e.attack_dir
+		var progress := 1.0
+		var squash := Vector2.ONE
+		var offset := Vector2.ZERO
+		match phase:
+			"wind":
+				progress = clampf(1.0 - e.attack_timer / CRAWLER_WIND, 0.0, 1.0)
+				offset = -direction * 3.0 * progress
+				squash = Vector2(1.0 + 0.15 * progress, 1.0 - 0.22 * progress)
+			"strike":
+				progress = clampf(1.0 - e.attack_timer / CRAWLER_STRIKE, 0.0, 1.0)
+				offset = direction * (5.0 * sin(progress * PI))
+				squash = Vector2(1.16, 0.9)
+			"recover":
+				progress = clampf(e.attack_timer / CRAWLER_RECOVER, 0.0, 1.0)
+				squash = Vector2(1.0, 1.0 - 0.12 * progress)
+		var center = e.pos + offset
+		size *= squash
+		at = center - Vector2(16, 16) * squash
+		if phase == "wind":
+			draw_arc(e.pos, e.r + 3.0, -PI / 2, -PI / 2 + TAU * progress, 16, Color("ffb653"), 2.0, true)
+		elif phase == "strike":
+			draw_arc(center, e.r + 5.0, direction.angle() - 0.9, direction.angle() + 0.9, 12, Color("ff586d"), 2.0, true)
 	for o in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:
 		draw_texture_rect_region(mask, Rect2(at + o, size), src, Color("0b0612"))
 	draw_texture_rect_region(mask if e.flash > 0.0 else sheet, Rect2(at, size), src)
@@ -73,6 +102,13 @@ func _process(delta):
 	spawn_timer -= delta
 	hurt_timer -= delta
 	var scale_hp = 1.0 + 0.6 * (floor_num - 1)
+	var rushing := not trial_mode and rush()
+	if rushing and not rush_active:
+		# Make the start of a Rush visible even when a normal spawn is pending.
+		for i in mini(8, maxi(0, 200 - list.size())):
+			add(20.0 * scale_hp, 70.0, 8.0)
+		spawn_timer = 0.15
+	rush_active = rushing
 	if not trial_mode and spawn_timer <= 0.0 and list.size() < 200:
 		spawn_timer = 0.15 if rush() else 0.5
 		var fast = time > 90.0 and randf() < 0.3
@@ -81,6 +117,17 @@ func _process(delta):
 		boss_spawned = true
 		add(600.0 * scale_hp, 85.0, 22.0, true)
 	for e in list:
+		var dot := 0.0
+		for effect in ["burn", "bleed"]:
+			var timer_key: String = effect + "_t"
+			var duration: float = e.get(timer_key, 0.0)
+			if duration > 0.0:
+				dot += minf(delta, duration) * float(e.get(effect + "_dps", 0.0))
+				e[timer_key] = maxf(0.0, duration - delta)
+		e.hp -= dot
+		e.frost_t = maxf(0.0, float(e.get("frost_t", 0.0)) - delta)
+		if e.hp <= 0.0:
+			continue
 		e.flash -= delta
 		e.orb -= delta
 		e.rest -= delta
@@ -106,15 +153,38 @@ func _process(delta):
 			if d < 95.0:
 				e.wind = 0.6
 				continue
+			e.pos += e.pos.direction_to(player.position) * e.speed * slow_factor(e) * delta
+			continue
+		# Each crawler commits to one short attack. Damage is checked at impact.
+		var phase = e.get("attack_phase", "idle")
+		if phase != "idle":
+			e.attack_timer -= delta
+			if e.attack_timer <= 0.0:
+				match phase:
+					"wind":
+						e.attack_phase = "strike"
+						e.attack_timer = CRAWLER_STRIKE
+						var to_player = e.pos.direction_to(player.position)
+						if e.pos.distance_to(player.position) <= e.r + 15.0 and (to_player == Vector2.ZERO or e.attack_dir.dot(to_player) > 0.15):
+							if player.parry > 0.0:
+								hit(e, 12.0)
+								parried.emit()
+							elif player.inv <= 0.0 and hurt_timer <= 0.0:
+								player.hp -= 6.0
+								hurt_timer = 0.5
+					"strike":
+						e.attack_phase = "recover"
+						e.attack_timer = CRAWLER_RECOVER
+					"recover":
+						e.attack_phase = "idle"
+			continue
 		if d > e.r + 8.0:
-			e.pos += e.pos.direction_to(player.position) * e.speed * delta
-		if e.pos.distance_to(player.position) <= e.r + 10.0 and hurt_timer <= 0.0:
-			if player.parry > 0.0:
-				hit(e, 12.0)
-				parried.emit()
-			elif player.inv <= 0.0:
-				player.hp -= 6.0
-			hurt_timer = 0.5
+			e.pos += e.pos.direction_to(player.position) * e.speed * slow_factor(e) * delta
+		if e.pos.distance_to(player.position) <= e.r + 10.0:
+			e.attack_phase = "wind"
+			e.attack_timer = CRAWLER_WIND
+			e.attack_dir = e.pos.direction_to(player.position)
+	cleanup()
 	for i in 3:
 		separate()
 	if player.hp < last_hp:
@@ -137,6 +207,9 @@ func _process(delta):
 		next_floor()
 	queue_redraw()
 
+func slow_factor(e) -> float:
+	return float(e.get("frost_slow", 1.0)) if float(e.get("frost_t", 0.0)) > 0.0 else 1.0
+
 func update_duelist(e, delta):
 	if not trial_active:
 		return
@@ -147,7 +220,7 @@ func update_duelist(e, delta):
 			if toward != Vector2.ZERO:
 				e.dir = toward
 			if e.pos.distance_to(player.position) > 48.0:
-				e.pos += toward * e.speed * delta
+				e.pos += toward * e.speed * slow_factor(e) * delta
 			elif e.timer <= 0:
 				e.dir = toward
 				e.phase = "wind"
@@ -181,6 +254,8 @@ func update_duelist(e, delta):
 func next_floor():
 	floor_num += 1
 	time = 0.0
+	rush_active = false
+	spawn_timer = 0.0
 	boss_spawned = false
 	portal = null
 	chest = null
@@ -199,18 +274,24 @@ func nearest(reach):
 func hit(e, damage):
 	enemy_hit.emit()
 	e.hp -= damage
+	e.cut_dir = player.position.direction_to(e.pos)
 	e.flash = 0.1
+	fx.impact(e.pos, player.position.direction_to(e.pos), e.hp <= 0.0)
 	fx.number(e.pos, damage)
 	if not e.boss and not e.get("duelist", false):
 		e.pos += player.position.direction_to(e.pos) * 12.0
 
-func slash(dir, reach, damage):
+func slash(dir, reach, damage, on_hits: Callable = Callable()):
 	var hits := 0
+	var targets: Array = []
 	for e in list:
 		var to = e.pos - player.position
 		if to.length() < reach + e.r and absf(dir.angle_to(to)) < 1.2:
 			hit(e, damage)
 			hits += 1
+			targets.append(e)
+	if on_hits.is_valid() and not targets.is_empty():
+		on_hits.call(targets)
 	cleanup()
 	return hits
 
@@ -223,7 +304,15 @@ func cleanup():
 		kills += 1
 		if e.get("duelist", false):
 			trial_completed = true
-		fx.halves(e.pos, player.position.direction_to(e.pos), e.r)
+		var death_texture: Texture2D = sheet if not e.boss else null
+		var death_region = Rect2(((int(anim * 8.0) + list.find(e)) % 4) * 32, 0, 32, 32)
+		if e.get("duelist", false):
+			death_texture = DUELIST_IDLE
+			death_region = Rect2((player.direction_for_vector(e.dir) * 4 + int(anim * 7) % 4) * 128, 0, 128, 128)
+		if not e.boss and not e.get("duelist", false) and sheet != null:
+			fx.sever(e.pos, int(death_region.position.x / 32.0), e.get("cut_dir", Vector2.RIGHT), player.position.x < e.pos.x)
+		else:
+			fx.death_glitch(e.pos, death_texture, death_region, e.r)
 		fx.burst(e.pos, 40 if e.boss else 8)
 		if e.boss:
 			fx.shake = 10.0
@@ -268,6 +357,13 @@ func separate():
 						e.pos += away * (gap - d) * 0.5
 
 func _draw():
+	for e in list:
+		if float(e.get("burn_t", 0.0)) > 0.0:
+			draw_arc(e.pos, e.r + 3.0, 0.0, PI, 16, Color("ff843d"), 2.0, true)
+		if float(e.get("bleed_t", 0.0)) > 0.0:
+			draw_circle(e.pos + Vector2(0, -e.r - 4.0), 2.5, Color("d82e55"))
+		if float(e.get("frost_t", 0.0)) > 0.0:
+			draw_arc(e.pos, e.r + 5.0, PI, TAU, 16, Color("74dbff"), 2.0, true)
 	for g in gems:
 		var pts = PackedVector2Array([g + Vector2(0, -5), g + Vector2(3.5, 0), g + Vector2(0, 5), g + Vector2(-3.5, 0)])
 		draw_colored_polygon(pts, Color("4dff9a"))

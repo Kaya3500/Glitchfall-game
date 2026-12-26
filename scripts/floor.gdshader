@@ -3,6 +3,7 @@ uniform vec2 offset;
 uniform vec2 size = vec2(640.0, 360.0);
 uniform float rush : hint_range(0.0, 1.0) = 0.0;
 uniform float ruins : hint_range(0.0, 1.0) = 0.0;
+uniform float glitch_amount : hint_range(0.0, 1.0) = 0.0;
 
 float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -59,5 +60,22 @@ void fragment() {
 	float seam = (1.0 - step(1.0, edge)) * step(0.98 - rush * 0.02, hash(cell + floor(TIME * 3.0)));
 	stone = mix(stone, vec3(0.32, 0.53, 0.55), seam * 0.6);
 	vec3 col = mix(meadow, stone, ruins);
+	// The grid is drawn in screen space so the curvature stays centered.
+	vec2 p_grid = (UV - 0.5) * 2.0;
+	float radius2 = dot(p_grid, p_grid);
+	vec2 bent = p_grid * (1.0 + 0.32 * radius2);
+	vec2 grid_pos = bent * (size.y / 2.0) / 22.0;
+	vec2 cell_grid = floor(grid_pos);
+	vec2 grid_dist = abs(fract(grid_pos + 0.5) - 0.5);
+	float line_grid = 1.0 - smoothstep(0.035, 0.075, min(grid_dist.x, grid_dist.y));
+	float tile_noise = hash(cell_grid);
+	vec3 red_grid = mix(vec3(0.56, 0.12, 0.17), vec3(0.66, 0.17, 0.21), tile_noise);
+	red_grid = mix(red_grid, vec3(0.83, 0.28, 0.31), line_grid * 0.85);
+	float edge_dark = smoothstep(0.85, 1.95, radius2);
+	red_grid *= 1.0 - edge_dark * 0.30;
+	// Reveal the grid in square blocks during the transition.
+	float block = hash(floor(UV * size / 24.0));
+	float reveal = smoothstep(block * 0.55, block * 0.55 + 0.45, glitch_amount);
+	col = mix(col, red_grid, reveal);
 	COLOR = vec4(col, 1.0);
 }

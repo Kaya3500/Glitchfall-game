@@ -3,7 +3,6 @@ extends CanvasLayer
 var player: Node2D
 var enemies: Node2D
 var weapon: Node2D
-var arsenal: Node2D
 var sword
 var level := 1
 var need := 5
@@ -12,9 +11,10 @@ var choices: Array = []
 var box := VBoxContainer.new()
 
 const UPGRADES := {
-	"Orbit": "Orbit shards: circle and cut",
-	"Spark": "Chain spark: zaps several enemies",
-	"Spikes": "Ground spikes: area burst",
+	"Lightning": "Lightning edge: chain hits to nearby enemies",
+	"Fire": "Flame edge: burn enemies over time",
+	"Bleed": "Bleeding edge: cause lasting damage",
+	"Frost": "Frost edge: slow enemies on hit",
 	"Blade": "Sharper blade: +4 damage",
 	"Capacitor": "Capacitor: +8% attack speed",
 	"Boots": "Boots: +7% move speed",
@@ -39,6 +39,7 @@ func _process(_delta):
 		enemies.xp -= need
 		need = int(need * 1.3) + 2
 		level += 1
+		sword.attack_speed = minf(1.8, sword.attack_speed + 0.05)
 		offer()
 
 func available() -> Array:
@@ -61,7 +62,7 @@ func offer():
 func apply(id):
 	owned[id] = owned.get(id, 0) + 1
 	match id:
-		"Orbit", "Spark", "Spikes": arsenal.levels[id] += 1
+		"Lightning", "Fire", "Bleed", "Frost": sword.enchants[id] += 1
 		"Blade": weapon.data.damage += 4.0
 		"Capacitor": weapon.data.cooldown /= 1.08
 		"Boots": player.speed += 15.4
