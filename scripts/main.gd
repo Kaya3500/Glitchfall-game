@@ -19,12 +19,21 @@ var xp_bar := ColorRect.new()
 var fx = preload("res://scripts/fx.gd").new()
 var arsenal = preload("res://scripts/arsenal.gd").new()
 var levelup = preload("res://scripts/levelup.gd").new()
+var sword = preload("res://scripts/sword.gd").new()
+var ability_label := Label.new()
+var ability_fill := ColorRect.new()
+@export var duelist_trial := false
 
 func _ready():
-	var sword = preload("res://scripts/sword.gd").new()
+	enemies.trial_mode = duelist_trial
+	if duelist_trial:
+		var arena = preload("res://scripts/trial_arena.gd").new()
+		arena.z_index = -5
+		add_child(arena)
 	sword.player = player
 	sword.enemies = enemies
 	sword.fx = fx
+	sword.weapon = weapon
 	sword.z_index = 6
 	add_child(sword)
 	var back_layer = CanvasLayer.new()
@@ -62,6 +71,26 @@ func _ready():
 	var hud = CanvasLayer.new()
 	hud.layer = 2
 	add_child(hud)
+	var ability_panel = ColorRect.new()
+	ability_panel.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	ability_panel.offset_top = -49
+	ability_panel.color = Color("191426ee")
+	ability_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(ability_panel)
+	ability_label.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	ability_label.offset_left = 8
+	ability_label.offset_top = -47
+	ability_label.offset_bottom = -21
+	ability_label.add_theme_font_size_override("font_size", 11)
+	ability_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(ability_label)
+	ability_fill.color = Color("3ee6e0")
+	ability_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(ability_fill)
+	ability_fill.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	ability_fill.offset_left = 8
+	ability_fill.offset_top = -7
+	ability_fill.offset_bottom = -3
 	var fade = Gradient.new()
 	fade.offsets = PackedFloat32Array([0.0, 0.8, 1.0])
 	fade.colors = PackedColorArray([Color(0.03, 0.02, 0.06, 0.85), Color(0.03, 0.02, 0.06, 0.72), Color(0.03, 0.02, 0.06, 0.0)])
@@ -99,10 +128,13 @@ func _ready():
 	levelup.enemies = enemies
 	levelup.weapon = weapon
 	levelup.arsenal = arsenal
+	levelup.sword = sword
 	levelup.layer = 3
 	add_child(levelup)
 
 func _process(delta):
+	if duelist_trial:
+		player.position = player.position.limit_length(150.0)
 	time += delta
 	var view = get_viewport_rect().size
 	rush_mix = move_toward(rush_mix, 1.0 if enemies.rush() else 0.0, delta * 1.5)
@@ -114,6 +146,7 @@ func _process(delta):
 	floor_mat.set_shader_parameter("offset", camera.get_screen_center_position())
 	floor_mat.set_shader_parameter("size", view)
 	floor_mat.set_shader_parameter("rush", rush_mix)
+	floor_mat.set_shader_parameter("ruins", clampf((enemies.floor_num - 5.0) / 5.0, 0.0, 1.0))
 	var energy = clampf(enemies.time / 180.0, 0.0, 1.0)
 	energy_bar.size = Vector2(energy * view.x, 13)
 	percent.text = "PORTAL OPEN" if enemies.portal != null else ("GUARDIAN" if enemies.boss_spawned else "ENERGY %d%%" % int(energy * 100.0))
@@ -123,5 +156,30 @@ func _process(delta):
 	for id in levelup.owned:
 		owned.append("%s %d" % [id, levelup.owned[id]])
 	label.text = "Floor %d   %d:%02d   Lv %d   XP %d%%   Kills %d   %s\n%s" % [enemies.floor_num, int(enemies.time) / 60, int(enemies.time) % 60, levelup.level, int(ratio * 100.0), enemies.kills, "RUSH!" if enemies.rush() else "", "  ".join(owned)]
+	ability_label.text = "SWORD  %s    Gauge %d/100    |    Tab mode\nLMB slash   RMB parry   Space dash   Shift leap   Q/E skills" % ["AUTO" if sword.auto_mode else "MANUAL", int(sword.gauge)]
+	if duelist_trial:
+		if enemies.trial_completed:
+			percent.text = "DUELIST DEFEATED   |   R replay   Esc return"
+		elif not enemies.trial_active:
+			percent.text = "DUELIST TRIAL   |   Move or click to begin"
+		else:
+			percent.text = "DUELIST TRIAL   |   R replay   Esc return"
+	else:
+		percent.text += "   |   F duelist trial"
+	ability_fill.offset_right = 8 + sword.gauge * 2.0
 	if player.hp <= 0.0:
 		get_tree().reload_current_scene()
+
+func _unhandled_key_input(event):
+	if not event.pressed or event.echo:
+		return
+	if duelist_trial and event.physical_keycode == KEY_R:
+		get_tree().reload_current_scene()
+	elif duelist_trial and event.physical_keycode == KEY_ESCAPE:
+		get_tree().change_scene_to_file("res://scenes/main.tscn")
+	elif not duelist_trial and event.physical_keycode == KEY_F and levelup.choices.is_empty():
+		get_tree().change_scene_to_file("res://sword_lab/duelist_trial.tscn")
+
+func _input(event):
+	if duelist_trial and (event is InputEventMouseButton or event is InputEventKey) and event.pressed:
+		enemies.trial_active = true

@@ -4,6 +4,7 @@ var player: Node2D
 var enemies: Node2D
 var weapon: Node2D
 var arsenal: Node2D
+var sword
 var level := 1
 var need := 5
 var owned := {}
@@ -19,6 +20,9 @@ const UPGRADES := {
 	"Boots": "Boots: +7% move speed",
 	"Collector": "Collector: +25% pickup range, +10% XP",
 	"Reach": "Long reach: +12% slash range",
+	"Rift": "Rift Step: +35 range",
+	"Nova": "Crescent Nova: +18 radius",
+	"Rhythm": "Sword rhythm: +0.08s combo window",
 }
 
 func _ready():
@@ -65,6 +69,9 @@ func apply(id):
 			enemies.magnet += 18.75
 			enemies.xp_gain += 0.1
 		"Reach": weapon.data.reach *= 1.12
+		"Rift": sword.rift_distance += 35.0
+		"Nova": sword.nova_radius += 18.0
+		"Rhythm": sword.combo_window += 0.08
 
 func open_chest():
 	for i in 3:

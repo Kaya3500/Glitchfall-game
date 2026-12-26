@@ -1,5 +1,8 @@
 extends Node2D
 
+signal enemy_hit
+signal parried
+
 var player: Node2D
 var fx: Node2D
 var last_hp := 100.0
@@ -22,6 +25,12 @@ const SHEET := "res://assets/sprites/fodder_crawler.png"
 var sheet: Texture2D
 var mask: Texture2D
 var anim := 0.0
+var trial_mode := false
+var trial_started := false
+var trial_completed := false
+var trial_active := false
+const DUELIST_IDLE: Texture2D = preload("res://assets/sprites/duelist_v2_idle.png")
+const DUELIST_RUN: Texture2D = preload("res://assets/sprites/duelist_v2_run.png")
 
 func _ready():
 	if not USE_SPRITE or not ResourceLoader.exists(SHEET):
@@ -55,20 +64,29 @@ func add(hp, speed, radius, boss := false):
 func _process(delta):
 	time += delta
 	anim += delta
+	if trial_mode and not trial_started:
+		trial_started = true
+		list.append({"pos": Vector2(90, 0), "hp": 180.0, "speed": 95.0,
+			"r": 14.0, "boss": false, "duelist": true, "phase": "approach",
+			"timer": 0.6, "dir": Vector2.LEFT, "flash": 0.0, "orb": 0.0,
+			"wind": 0.0, "rest": 0.0})
 	spawn_timer -= delta
 	hurt_timer -= delta
 	var scale_hp = 1.0 + 0.6 * (floor_num - 1)
-	if spawn_timer <= 0.0 and list.size() < 200:
+	if not trial_mode and spawn_timer <= 0.0 and list.size() < 200:
 		spawn_timer = 0.15 if rush() else 0.5
 		var fast = time > 90.0 and randf() < 0.3
 		add((14.0 if fast else 20.0) * scale_hp, 110.0 if fast else 70.0, 6.0 if fast else 8.0)
-	if time >= 180.0 and not boss_spawned:
+	if not trial_mode and time >= 180.0 and not boss_spawned:
 		boss_spawned = true
 		add(600.0 * scale_hp, 85.0, 22.0, true)
 	for e in list:
 		e.flash -= delta
 		e.orb -= delta
 		e.rest -= delta
+		if e.get("duelist", false):
+			update_duelist(e, delta)
+			continue
 		var d = e.pos.distance_to(player.position)
 		if e.boss:
 			if e.wind > 0.0:
@@ -76,6 +94,7 @@ func _process(delta):
 				if e.wind <= 0.0:
 					if d < 110.0 and player.parry > 0.0:
 						hit(e, 60.0)
+						parried.emit()
 						fx.shake = 8.0
 						hitstop()
 					elif d < 110.0 and player.inv <= 0.0:
@@ -92,6 +111,7 @@ func _process(delta):
 		if e.pos.distance_to(player.position) <= e.r + 10.0 and hurt_timer <= 0.0:
 			if player.parry > 0.0:
 				hit(e, 12.0)
+				parried.emit()
 			elif player.inv <= 0.0:
 				player.hp -= 6.0
 			hurt_timer = 0.5
@@ -117,6 +137,47 @@ func _process(delta):
 		next_floor()
 	queue_redraw()
 
+func update_duelist(e, delta):
+	if not trial_active:
+		return
+	e.timer -= delta
+	var toward = e.pos.direction_to(player.position)
+	match e.phase:
+		"approach":
+			if toward != Vector2.ZERO:
+				e.dir = toward
+			if e.pos.distance_to(player.position) > 48.0:
+				e.pos += toward * e.speed * delta
+			elif e.timer <= 0:
+				e.dir = toward
+				e.phase = "wind"
+				e.timer = 0.65
+		"wind":
+			if e.timer <= 0:
+				e.phase = "strike"
+				e.timer = 0.14
+				if e.pos.distance_to(player.position) < 72.0 and e.dir.dot(toward) > 0.35:
+					if player.parry > 0:
+						hit(e, 24.0)
+						parried.emit()
+						e.phase = "recover"
+						e.timer = 1.1
+						fx.shake = 5.0
+					elif player.inv <= 0:
+						player.hp -= 12.0
+						player.inv = 0.65
+						fx.shake = 5.0
+		"strike":
+			e.pos += e.dir * 160.0 * delta
+			if e.timer <= 0:
+				e.phase = "recover"
+				e.timer = 0.9
+		"recover":
+			if e.timer <= 0:
+				e.phase = "approach"
+				e.timer = 0.2
+	e.pos = e.pos.limit_length(150.0)
+
 func next_floor():
 	floor_num += 1
 	time = 0.0
@@ -136,18 +197,22 @@ func nearest(reach):
 	return best
 
 func hit(e, damage):
+	enemy_hit.emit()
 	e.hp -= damage
 	e.flash = 0.1
 	fx.number(e.pos, damage)
-	if not e.boss:
+	if not e.boss and not e.get("duelist", false):
 		e.pos += player.position.direction_to(e.pos) * 12.0
 
 func slash(dir, reach, damage):
+	var hits := 0
 	for e in list:
 		var to = e.pos - player.position
 		if to.length() < reach + e.r and absf(dir.angle_to(to)) < 1.2:
 			hit(e, damage)
+			hits += 1
 	cleanup()
+	return hits
 
 func cleanup():
 	var alive: Array = []
@@ -156,12 +221,14 @@ func cleanup():
 			alive.append(e)
 			continue
 		kills += 1
+		if e.get("duelist", false):
+			trial_completed = true
 		fx.halves(e.pos, player.position.direction_to(e.pos), e.r)
 		fx.burst(e.pos, 40 if e.boss else 8)
 		if e.boss:
 			fx.shake = 10.0
 			hitstop()
-		for i in (20 if e.boss else 1):
+		for i in (0 if trial_mode else (20 if e.boss else 1)):
 			gems.append(e.pos + Vector2(randf_range(-12, 12), randf_range(-12, 12)))
 		if e.boss:
 			chest = e.pos
@@ -213,6 +280,9 @@ func _draw():
 	draw_set_transform(Vector2.ZERO)
 	for i in list.size():
 		var e = list[i]
+		if e.get("duelist", false):
+			draw_duelist(e)
+			continue
 		if sheet != null and not e.boss:
 			draw_sprite(e, i)
 			continue
@@ -227,3 +297,26 @@ func _draw():
 		draw_rect(Rect2(chest - Vector2(10, 8), Vector2(20, 16)), Color("ffc94a"))
 	if portal != null:
 		draw_arc(portal, 18.0, 0, TAU, 24, Color("3ee6e0"), 5.0)
+
+func draw_duelist(e):
+	if e.phase == "wind" or e.phase == "strike":
+		var angle = e.dir.angle()
+		var points = PackedVector2Array([e.pos])
+		for i in 25:
+			points.append(e.pos + Vector2.from_angle(angle - 1.2 + 2.4 * i / 24.0) * 72.0)
+		draw_colored_polygon(points, Color(1, 0.25, 0.34, 0.20 if e.phase == "wind" else 0.5))
+		draw_arc(e.pos, 72, angle - 1.2, angle + 1.2, 32, Color("ff586d"), 2.0, true)
+	draw_circle(e.pos + Vector2(0, 10), 12, Color(0, 0, 0, 0.4))
+	draw_set_transform(e.pos)
+	var sheet = DUELIST_RUN if e.phase == "approach" else DUELIST_IDLE
+	var tint = Color(3, 1, 1) if e.flash > 0 else Color(1.0, 0.55, 0.7)
+	draw_texture_rect_region(sheet, Rect2(-32, -32, 64, 64),
+		Rect2((player.direction_for_vector(e.dir) * 4 + int(anim * 7) % 4) * 128, 0, 128, 128), tint)
+	draw_set_transform(Vector2.ZERO)
+	var bar = e.pos + Vector2(-19, -29)
+	draw_rect(Rect2(bar, Vector2(38, 4)), Color("32152c"))
+	draw_rect(Rect2(bar, Vector2(38 * clampf(e.hp / 180.0, 0, 1), 4)), Color("ff586d"))
+	draw_string(ThemeDB.fallback_font, e.pos + Vector2(-25, -33), "DUELIST",
+		HORIZONTAL_ALIGNMENT_CENTER, 50, 9, Color("ff9ab0"))
+	if e.phase == "wind":
+		draw_arc(e.pos, 19, -PI / 2, -PI / 2 + TAU * clampf(1.0 - e.timer / 0.65, 0, 1), 32, Color("ffb653"), 3.0, true)

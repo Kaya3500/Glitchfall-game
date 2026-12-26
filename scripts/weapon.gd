@@ -3,12 +3,17 @@ extends Node2D
 var player: Node2D
 var enemies: Node2D
 var data = preload("res://data/slash.tres").duplicate()
+var enabled := true
 var timer := 0.0
 var show_time := 0.0
 var dir := Vector2.RIGHT
 
 func _process(delta):
 	position = player.position
+	if not enabled:
+		show_time = 0.0
+		queue_redraw()
+		return
 	timer -= delta
 	show_time -= delta
 	if timer <= 0.0:
